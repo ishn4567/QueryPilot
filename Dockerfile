@@ -19,12 +19,14 @@ COPY --chown=user . .
 RUN pip install --no-cache-dir -r /app/requirements.txt
 WORKDIR /app/backend
 
-# Hugging Face Spaces expects the app to listen on port 7860
+# Default port 7860 (Hugging Face convention). Render and most other
+# hosts inject their own $PORT, which the CMD below honours.
+ENV PORT=7860
 EXPOSE 7860
 
 # Switch to the non-root user for security
 USER user
 
-# Start FastAPI with the correct port for Hugging Face
-# main.py is in the current WORKDIR (/app/backend)
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "7860"]
+# main.py is in the current WORKDIR (/app/backend).
+# Shell form so $PORT is expanded at runtime.
+CMD uvicorn main:app --host 0.0.0.0 --port $PORT
