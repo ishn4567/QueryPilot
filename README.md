@@ -1,9 +1,8 @@
 # QueryPilot
 
-<h3>Ask anything. Trust everything.</h3>
+### Ask anything. Trust everything.
 
-
-QueryPilot is a multi-agent Text-to-SQL application built with LangGraph and FastAPI. Type or speak a question about your data. QueryPilot generates SQL, runs it and explains the result. In Deep and Compare modes, you can also inspect charts, assumptions and a confidence score from 0 to 100.
+Type a question in plain English — or say it out loud — and get back a business answer, a chart, and a receipt for how the system got there. Every SQL query it wrote, every assumption it made, and a 0–100 score telling you how much to trust the result.
 
 <!-- DEMO GIF GOES HERE
      Record a screen capture, save it as docs/images/demo.gif, then uncomment:
@@ -14,19 +13,17 @@ QueryPilot is a multi-agent Text-to-SQL application built with LangGraph and Fas
 
 ---
 
-The problem this solves
------------------------
+## The problem this solves
 
-Suppose you ask, “What were sales last month?” If the SQL leaves out the date filter, the database returns sales for every month. The query runs successfully, and the total may look reasonable enough to end up in a report.
+Text-to-SQL demos are easy. You wire an LLM to a schema, ask "what were sales last month," and it works. Then you put it in front of someone who actually needs the number, and it quietly returns the all-time total instead of last month's — no error, no warning, just a confident wrong answer sitting in a slide deck.
 
-This is why QueryPilot checks both whether the SQL ran and whether the result answers the question.
+That failure mode is the whole reason this exists. A query that runs is not the same as a query that's correct, and a system that can't tell the difference is worse than no system at all, because it's wrong with authority.
 
-The full workflow has ten stages. A database error can trigger a rewrite. In Deep and Compare modes, a separate review can also trigger a rewrite if the result misses part of the question.
+QueryPilot assumes it will be wrong sometimes and builds around that. Ten agents, each one checking the last, with two independent paths for catching mistakes and rewriting the query before you ever see it.
 
 ---
 
-Try these
----------
+## Try these
 
 The built-in banking dataset is in `sample_data/` — no setup needed beyond a Groq key.
 
@@ -42,8 +39,7 @@ Tap the mic and speak instead — it transcribes live and reads the answer back.
 
 ---
 
-Features
---------
+## Features
 
 | | Feature | What it does |
 |---|---|---|
@@ -64,17 +60,16 @@ Features
 
 ---
 
-Architecture
-------------
+## Architecture
 
 <div align="center">
 <img src="docs/images/imag1.png" alt="QueryPilot system architecture" width="90%"/>
 <br/><i>Multi-agent pipeline with the self-correction loop</i>
 </div>
 
-LangGraph connects ten stages in a workflow. Each stage reads the shared state, performs one task and passes its output to the next stage. Conditional routes send a query back for correction when execution or verification fails.
+A LangGraph DAG orchestrates ten stages. Each one is single-responsibility and verifies the previous stage's output, which gives you a chain of accountability rather than one big prompt doing everything and hoping.
 
-The selected mode determines which stages run.
+Pipeline depth adapts to the selected mode:
 
 <div align="center">
 <img src="docs/images/Modes.png" alt="Pipeline depth per mode" width="90%"/>
@@ -82,61 +77,53 @@ The selected mode determines which stages run.
 
 ---
 
-The agents
-----------
+## The agents
 
-<h3>1. Semantic Agent</h3>
-
+### 1. Semantic Agent
 `backend/agents/semantic_agent.py`
 
-Before writing SQL, the agent identifies the type of analysis (`lookup`, `aggregation`, `ranking`, `comparison`, `trend`). It compares the schemas of connected sources to find the relevant data. The Metric Dictionary translates business terms into SQL expressions (`revenue` → `SUM(amount)`, `churn` → `COUNT WHERE status = 'churned'`). The agent then rewrites the question as a precise instruction for the SQL generator.
+Runs before any SQL is written, because most NL-to-SQL failures are comprehension failures, not syntax failures. It infers analytical intent (`lookup`, `aggregation`, `ranking`, `comparison`, `trend`), scans connected sources and picks the relevant ones by schema matching, maps business jargon through the Metric Dictionary (`revenue` → `SUM(amount)`, `churn` → `COUNT WHERE status = 'churned'`), and rewrites the question as a precise analytical statement for everything downstream.
 
 It also flags assumptions as SAFE, RISKY, or UNKNOWN — things like *assuming "last month" means the previous calendar month*.
 
-This extra model call helps resolve questions like “What are our top products?” Ranking by units sold can give a different answer from ranking by revenue.
+Spending a dedicated LLM call just on interpretation feels wasteful until you watch the alternative get "our top products" wrong in a way nobody catches for three weeks.
 
-<h3>2. Assumptions Auditor</h3>
-
+### 2. Assumptions Auditor
 `backend/agents/assumptions_auditor.py` — *Deep and Compare only*
 
-The auditor reviews each assumption flagged by the Semantic Agent, assigns a category and suggests how to handle risky assumptions. It summarises the overall risk as LOW, MEDIUM or HIGH. The confidence scorer uses the individual risk labels to calculate deductions.
+Takes what the Semantic Agent flagged and audits it properly. Each assumption gets a category, a mitigation strategy if it's risky, and the whole set rolls up into a LOW / MEDIUM / HIGH risk rating that feeds directly into the confidence deductions.
 
-For example, “this year” could mean a calendar year or a financial year. Terms like “active users” and “best region” also need a clear definition before the query runs.
+Business questions are full of buried ambiguity — "this year," "active users," "our best region." Surfacing that *before* querying is the difference between a wrong answer and a flagged one.
 
-<h3>3. Coder Agent</h3>
-
+### 3. Coder Agent
 `backend/agents/coder_agent.py`
 
-The agent writes SQL for the selected database. For example, it can use `DATE_TRUNC` in PostgreSQL, `DATE_FORMAT` in MySQL, `strftime` in SQLite and `TRY_CAST` in DuckDB.
+Dialect-aware SQL generation across PostgreSQL, MySQL, SQLite, and DuckDB. Each dialect carries its own rules — `DATE_TRUNC` for Postgres, `DATE_FORMAT` for MySQL, `strftime` for SQLite, `TRY_CAST` for DuckDB — because generic SQL breaks the moment you touch dates.
 
 Strategy shifts by mode: Quick does a direct `SELECT` with `LIMIT`, Deep adds helper metrics like `percentage_share`, Compare builds CTEs computing `delta_percentage` across periods or groups.
 
-<h3>4. Executor</h3>
-
+### 4. Executor
 `backend/agents/graph.py` → `_execute_node`
 
 Routes to SQLAlchemy for relational databases, DuckDB for in-memory CSV and Excel. Returns `columns`, `rows`, `row_count`, and an `error` field. Capped at 500 rows. On failure, the error text goes into state for the Self-Corrector rather than bubbling up to the user.
 
-<h3>5. Self-Corrector</h3>
-
+### 5. Self-Corrector
 `backend/agents/coder_agent.py` → `run_correction()`
 
-This function rewrites a query using feedback from the failed attempt. The self-correcting engine section below explains the retry loop.
+The self-healing core. Detailed below.
 
-<h3>6. Critic Agent</h3>
-
+### 6. Critic Agent
 `backend/agents/critic_agent.py`
 
-The critic checks the result in two ways.
+Two layers, deliberately.
 
-**Structural checks** use rules to check whether the query ran, whether it returned rows and whether any values are null.
+**Structural** (rule-based, no LLM): did it execute, are there nulls, did it return any rows at all.
 
-**Semantic checks** use a language model to assess whether the result answers the question. Are the values plausible? Does the result have the expected shape, such as a single value for a maximum or multiple rows for a ranking?
+**Semantic** (LLM-powered): does this result actually answer the question that was asked? Are the values in a plausible range? Is the shape right — one value for "highest X," multiple rows for a ranking?
 
-An all-time total can pass every structural check even when the user asked about last month. In Deep and Compare modes, the critic can send a mismatch back to the Self-Corrector with a note explaining what went wrong. If the model review fails, the critic can still mark a query as verified based on structural checks alone.
+The second layer is the one that matters. A query returning the all-time total when you asked about last month executes perfectly and is completely wrong. Structural checks will never catch that. When semantic verification fails in Deep or Compare mode, the pipeline routes back to the Self-Corrector with the verification note attached — so the retry has context about *why* it was wrong, not just that it failed.
 
-<h3>7. Confidence Scorer</h3>
-
+### 7. Confidence Scorer
 `backend/agents/confidence_scorer.py` — *Deep and Compare only*
 
 | Trigger | Points |
@@ -148,40 +135,36 @@ An all-time total can pass every structural check even when the user asked about
 
 Score and full ledger both render in the Trust Trace. Below 70 triggers a visual warning.
 
-For example, one retry costs 10 points and a three-row result costs another 5. Starting from 100, that leaves 85 before any other deductions. The score helps you decide what to review. It does not estimate the probability that an answer is correct.
+The deductions are visible on purpose. "87% confident" is meaningless on its own; "87%, minus 10 because it had to retry once and minus 5 because only three rows came back" is something you can actually reason about.
 
 <div align="center">
 <img src="docs/images/Screenshot%202026-04-12%20at%2015.14.14.png" alt="Confidence score and Trust Trace panel" width="85%"/>
 </div>
 
-<h3>8. Narrator Agent</h3>
-
+### 8. Narrator Agent
 `backend/agents/narrator_agent.py`
 
 Turns rows into a sentence a non-analyst can use. Quick gives you one line, terminal-headline style. Deep gives 3–4 sentences with figures and context. Compare focuses on growth rates and what drove the change.
 
 Hard rule in the prompt: no mention of SQL, tables, rows, or anything technical. It should read like a colleague answering, not a database reporting. Failures get an honest message about what was tried and what to do next — not a stack trace.
 
-<h3>9. Viz Recommender</h3>
-
+### 9. Viz Recommender
 `backend/services/viz_recommender.py` — *Deep and Compare only*
 
 Picks chart type from result shape. Two columns with a time axis wants a line; categorical counts want bars; proportions want a pie.
 
-<h3>10. Follow-up Agent</h3>
-
+### 10. Follow-up Agent
 `backend/agents/followup_agent.py` — *Deep and Compare only*
 
 Three contextual next questions. People rarely know their second question until they see the first answer.
 
 ---
 
-The self-correcting engine
---------------------------
+## The self-correcting engine
 
-The correction loop handles both database errors and queries that answer the wrong question.
+This is the piece I'd point at first.
 
-For example, if the database returns `column "amount" does not exist`, the agent can use the schema to look for the correct column and try again.
+Most NL-to-SQL systems fail open: SQL breaks, the exception surfaces, and the user gets `column "amount" does not exist` — a message meaningless to the exact person the tool was built for.
 
 <div align="center">
 <img src="docs/images/image3.png" alt="Self-correction loop" width="80%"/>
@@ -196,7 +179,7 @@ Error message: column "amount" does not exist
 Rewrite the SQL to avoid this error.
 ```
 
-The executor runs the revised query. QueryPilot increments the retry counter in `AgentState`, records the attempt in Trust Trace and factors it into the confidence score.
+The rewrite re-executes. The retry counter increments in `AgentState` and costs points on the confidence score — self-healing shouldn't be free, and you should be able to see that it happened.
 
 Two independent triggers feed the same loop:
 
@@ -205,9 +188,9 @@ Two independent triggers feed the same loop:
 | Syntax or execution error | The database rejected it | `execution_error` |
 | Semantic verification failure | The Critic says it doesn't answer the question | `verification_note` |
 
-The second trigger catches a different kind of mistake. SQL can be valid even when it uses the wrong filter or groups the data by the wrong field.
+The second trigger is the interesting one. Correcting syntax is table stakes. Correcting a query that ran fine but answered the wrong question requires a separate agent whose entire job is doubting the result.
 
-Both paths share a limit of two retries. You can adjust the limit in the routing conditions in `graph.py`. If execution still fails, the Narrator explains what was attempted and why it failed.
+Retries cap at 2, configurable in `graph.py` routing conditions. After that the Narrator explains what was attempted and why it didn't work, rather than pretending.
 
 <div align="center">
 <img src="docs/images/Screenshot%202026-04-12%20at%2015.28.29.png" alt="Trust Trace showing a self-correction retry" width="80%"/>
@@ -216,8 +199,7 @@ Both paths share a limit of two retries. You can adjust the limit in the routing
 
 ---
 
-Voice mode
-----------
+## Voice mode
 
 Entirely browser-native, both directions. No Whisper, no Deepgram, no ElevenLabs.
 
@@ -239,8 +221,7 @@ Support: full in Chrome, Edge, Brave, and Safari on both desktop and mobile. Fir
 
 ---
 
-Analysis modes
---------------
+## Analysis modes
 
 | Mode | Depth | LLM calls | Best for |
 |---|---|---|---|
@@ -252,8 +233,7 @@ Toggle sits in the chat input bar. Default is Deep.
 
 ---
 
-Tech stack
-----------
+## Tech stack
 
 | Layer | Choice | Why |
 |---|---|---|
@@ -271,8 +251,7 @@ Tech stack
 
 ---
 
-Quick start
------------
+## Quick start
 
 You'll need Python 3.11+, Node 18+, and a [Groq API key](https://console.groq.com). The free tier is plenty.
 
@@ -301,8 +280,7 @@ npm run dev
 
 http://localhost:3000 for the app, http://localhost:8000/docs for the API.
 
-<h3>Docker</h3>
-
+### Docker
 
 ```bash
 docker-compose up --build
@@ -310,8 +288,7 @@ docker-compose up --build
 
 ---
 
-Configuration
--------------
+## Configuration
 
 | Variable | Purpose |
 |---|---|
@@ -323,8 +300,7 @@ Configuration
 
 ---
 
-Project structure
------------------
+## Project structure
 
 ```
 backend/
@@ -345,8 +321,7 @@ sample_data/    banking CSVs to try it with
 
 ---
 
-Known limitations
------------------
+## Known limitations
 
 Being straight about what this doesn't do yet:
 
@@ -361,8 +336,7 @@ Connection strings and passwords are masked by `utils/masker.py` before anything
 
 ---
 
-Deployment
-----------
+## Deployment
 
 There's no hosted demo. Free-tier hosting for a container this size got materially worse through 2026 — Hugging Face moved Docker Spaces behind a paywall, Koyeb closed its free tier to new signups after the Mistral acquisition, and the remaining options cold-start for close to a minute, which is a worse first impression than no demo at all.
 
@@ -372,7 +346,6 @@ The `Dockerfile` builds and honours a host-provided `$PORT`, so it will deploy a
 
 ---
 
-License
--------
+## License
 
 Apache 2.0 — see [LICENSE](LICENSE).
