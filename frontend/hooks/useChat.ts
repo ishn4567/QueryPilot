@@ -1,8 +1,10 @@
 import { useState, useCallback, useEffect } from 'react';
+import type { Preview } from '@/lib/chatStream';
 import { sendChat } from '@/lib/api';
 import type { Message, ChatResponse } from '@/lib/types';
 
 export function useChat(sessionId: string) {
+  const [preview, setPreview] = useState<Preview | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [mode, setMode] = useState<'quick' | 'deep' | 'compare'>('deep');
@@ -55,7 +57,7 @@ export function useChat(sessionId: string) {
           content: m.content
         }));
 
-      const response: ChatResponse = await sendChat(content, sessionId, mode, sourceIds, context);
+      const response: ChatResponse = await sendChat(content, sessionId, mode, sourceIds, context, setPreview);
       const assistantMsg: Message = {
         id: crypto.randomUUID(),
         type: response.error ? 'error' : 'assistant',
@@ -83,5 +85,5 @@ export function useChat(sessionId: string) {
     setMessages(prev => [...prev, ...newMsgs]);
   }, []);
 
-  return { messages, isLoading, mode, setMode, sendMessage, injectMessages };
+  return { preview, messages, isLoading, mode, setMode, sendMessage, injectMessages };
 }

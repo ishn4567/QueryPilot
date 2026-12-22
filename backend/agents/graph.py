@@ -10,6 +10,7 @@ The pipeline adapts its depth based on the analysis mode:
 
 Self-correction loops (Executor → Coder) retry up to 2 times on failures.
 """
+from langgraph.config import get_stream_writer
 from langgraph.graph import StateGraph, END
 from agents.agent_state import AgentState
 from agents import semantic_agent, assumptions_auditor, coder_agent, critic_agent, confidence_scorer, narrator_agent, followup_agent
@@ -17,15 +18,18 @@ from services import data_engine, viz_recommender
 
 def _execute_node(state: dict) -> dict:
     if state.get("generated_code"):
+        emit = get_stream_writer()
+        emit({"reset": True})
         result = data_engine.execute_query(
             state["session_id"],
             state["generated_code"],
             state["code_type"],
             state["selected_sources"] or state["source_ids"],
-            state.get("cross_db_query", False)
+            state.get("cross_db_query", False), emit=emit
         )
         state["execution_result"] = result
         if result.get("error"):
+            emit({"reset": True})
             state["execution_error"] = result["error"]
         else:
             state["execution_error"] = None

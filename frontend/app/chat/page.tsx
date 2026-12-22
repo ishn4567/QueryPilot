@@ -51,6 +51,7 @@ function ChatPageInner() {
   const router = useRouter();
   const {
     messages,
+    preview: typedPreview,
     isLoading: chatLoading,
     mode,
     setMode,
@@ -143,7 +144,7 @@ function ChatPageInner() {
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, chatLoading]);
+  }, [messages, chatLoading, !!typedPreview, !!voice.preview]);
 
   const handleSend = async () => {
     if (!input.trim() || chatLoading) return;
@@ -331,7 +332,26 @@ function ChatPageInner() {
               );
             })}
 
-            {chatLoading && (
+            {[typedPreview, voice.preview].map((preview, index) => preview && (
+              <section key={index} aria-label="SQL result preview" style={{
+                marginBottom: 16, padding: 14, borderRadius: 12,
+                background: 'var(--bg-surface)', border: '1px solid var(--border-default)',
+              }}>
+                <div role="status" style={{ fontSize: 13, marginBottom: 8 }}>
+                  {preview.rows.length} {preview.rows.length === 1 ? 'row' : 'rows'} received · Preliminary results
+                </div>
+                <div style={{ overflow: 'auto', maxHeight: 220 }}>
+                  <table style={{ fontSize: 13, textAlign: 'left', width: '100%', borderSpacing: '12px 6px' }}>
+                    <thead><tr>{preview.columns.map((name, i) => <th key={i}>{name}</th>)}</tr></thead>
+                    <tbody>{preview.rows.map((row, i) => (
+                      <tr key={i}>{row.map((cell, j) => <td key={j}>{String(cell ?? '—')}</td>)}</tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              </section>
+            ))}
+
+            {chatLoading && !typedPreview && (
               <div className="animate-fade-in" style={{ display: 'flex', gap: 12, alignItems: 'flex-start', marginBottom: '1.5rem' }}>
                 <div style={{
                   width: 32, height: 32, borderRadius: '50%',

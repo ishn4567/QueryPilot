@@ -3,6 +3,7 @@
  * No backend STT/TTS dependency.
  */
 import { useState, useRef, useCallback } from 'react';
+import { readChat, type Preview } from '@/lib/chatStream';
 import { useSpeechRecognition, speakText } from './useWebSpeech';
 
 export type VoiceState =
@@ -142,10 +143,11 @@ export function useVoice({
     else if (stateRef.current === 'speaking') stopSpeaking();
   }, [startRecording, stopRecording, stopSpeaking]);
 
+  const [preview, setPreview] = useState<Preview | null>(null);
   const runPipeline = async (questionEn: string, originalText: string) => {
     const res = await fetch('/api/chat', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       signal: withTimeout(45000),
       body: JSON.stringify({
         session_id: sessionId,
@@ -158,7 +160,7 @@ export function useVoice({
       }),
     });
 
-    const response = await res.json();
+    const response = await readChat(res, setPreview);
     if (!res.ok || response?.error) {
       throw new Error(response?.error || `Chat request failed (${res.status})`);
     }
@@ -240,6 +242,7 @@ export function useVoice({
   }, [stopAudio, stopSilenceTimer, webSpeech, setStateSafe]);
 
   return {
+    preview,
     state,
     transcript,
     languageCode,

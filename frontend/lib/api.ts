@@ -1,3 +1,4 @@
+import { readChat, type PreviewHandler } from './chatStream';
 const BASE_URL = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
 
 function getHeaders(): HeadersInit {
@@ -101,11 +102,12 @@ export async function sendChat(
   sessionId: string,
   mode: string,
   sourceIds?: string[],
-  historyContext?: { role: string; content: string }[]
+  historyContext?: { role: string; content: string }[],
+  preview?: PreviewHandler
 ) {
   const res = await fetch(`${BASE_URL}/api/chat`, {
     method: 'POST',
-    headers: getHeaders(),
+    headers: { ...getHeaders(), Accept: preview ? 'text/event-stream' : 'application/json' },
     body: JSON.stringify({
       message,
       session_id: sessionId,
@@ -114,7 +116,7 @@ export async function sendChat(
       history_override: historyContext,
     }),
   });
-  return res.json();
+  return preview ? readChat(res, preview) : res.json();
 }
 
 export async function getChatHistory(sessionId: string) {

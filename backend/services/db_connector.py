@@ -5,6 +5,7 @@ from sqlalchemy import inspect as sa_inspect
 import pandas as pd
 import duckdb, uuid, re
 from datetime import datetime
+from threading import Lock
 
 class DBType(Enum):
     POSTGRESQL = "postgresql"
@@ -29,6 +30,24 @@ class DataSource:
     table_count: int
     session_id: str
     config: dict  # raw connection config — used for session cloning
+
+def fetch_rows(cursor, columns, emit=None):
+    """Publish database batches before validation, retaining the existing 500-row cap."""
+    rows = []
+    while len(rows) < 500:
+        batch = [list(row) for row in cursor.fetchmany(min(50, 500 - len(rows)))]
+        if not batch:
+            break
+        if emit:
+            emit({"columns": columns, "rows": batch})
+        rows.extend(batch)
+    return rows
+
+
+# A DuckDB connection owns one active result. Concurrent reads on the same
+# source must not replace the cursor between batches. Bound lock storage.
+_query_locks = [Lock() for _ in range(64)]
+
 
 class DBConnector:
 
@@ -153,26 +172,27 @@ class DBConnector:
             tables[tname] = {"row_count": count, "columns": cols}
         return {"tables": tables}
 
-    def execute_on_source(self, source: DataSource, sql: str) -> dict:
+    def execute_on_source(self, source: DataSource, sql: str, emit=None) -> dict:
         try:
             if source.duckdb_conn:
-                result = source.duckdb_conn.execute(sql)
-                cols = [d[0] for d in result.description]
-                rows = result.fetchmany(500)
-                try:
-                    total = source.duckdb_conn.execute(f"SELECT COUNT(*) FROM ({sql}) __t__").fetchone()[0]
-                except Exception:
-                    total = len(rows)
-                return {"columns": cols, "rows": [list(r) for r in rows],
-                        "row_count": total, "truncated": total > 500, "error": None}
+                with _query_locks[hash(source.duckdb_conn) % len(_query_locks)]:
+                    result = source.duckdb_conn.execute(sql)
+                    cols = [d[0] for d in result.description]
+                    rows = fetch_rows(result, cols, emit)
+                    try:
+                        total = source.duckdb_conn.execute(f"SELECT COUNT(*) FROM ({sql}) __t__").fetchone()[0]
+                    except Exception:
+                        total = len(rows)
+                    return {"columns": cols, "rows": rows,
+                            "row_count": total, "truncated": total > 500, "error": None}
             else:
                 with source.engine.connect() as conn:
                     if str(source.engine.url).startswith("mysql"):
                         conn.execute(sa.text("SET SESSION sql_mode=(SELECT CONCAT(@@sql_mode, ',ANSI_QUOTES'))"))
-                    res = conn.execute(sa.text(sql))
+                    res = conn.execute(sa.text(sql).execution_options(yield_per=50))
                     cols = list(res.keys())
-                    rows = res.fetchmany(500)
-                    return {"columns": cols, "rows": [list(r) for r in rows],
+                    rows = fetch_rows(res, cols, emit)
+                    return {"columns": cols, "rows": rows,
                             "row_count": len(rows), "truncated": False, "error": None}
         except Exception as e:
             return {"columns": [], "rows": [], "row_count": 0, "truncated": False, "error": str(e)}

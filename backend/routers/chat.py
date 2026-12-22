@@ -6,7 +6,12 @@ pipeline, and returns a structured response containing the business
 narrative, execution results, visualization config, trust trace, and
 confidence score.
 """
-from fastapi import APIRouter
+from fastapi import APIRouter, Header
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import StreamingResponse
+import json
+import logging
+from asyncio import to_thread
 from fastapi.responses import JSONResponse
 from agents.graph import compiled_graph
 from agents.agent_state import AgentState
@@ -20,7 +25,7 @@ import traceback
 router = APIRouter()
 
 @router.post("/api/chat")
-async def chat(body: dict):
+async def chat(body: dict, accept: str = Header(default="application/json")):
     try:
         session_id = body.get("session_id") or create_session()
         session = get_session(session_id)
@@ -83,48 +88,14 @@ async def chat(body: dict):
             "final_error": None,
         }
 
-        state = compiled_graph.invoke(initial_state)
-
-        # Execute query if not already done by graph nodes
-        if state.get("generated_code") and not state.get("execution_result"):
-            state["execution_result"] = execute_query(
-                session_id,
-                state["generated_code"],
-                state.get("code_type", "sql"),
-                state.get("selected_sources") or state.get("source_ids", []),
-                state.get("cross_db_query", False)
+        if "text/event-stream" in accept:
+            return StreamingResponse(
+                _events(body, session_id, initial_state),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
             )
-            if state["execution_result"].get("error"):
-                state["execution_error"] = state["execution_result"]["error"]
-
-        # Viz recommendation if not done
-        if not state.get("visualization") and state.get("execution_result"):
-            state["visualization"] = recommend_viz(
-                state["user_question"], state["execution_result"]
-            )
-
-        append_history(session_id, "user", body["message"])
-        append_history(session_id, "assistant", state.get("insight_narrative", ""))
-
-        return {
-            "session_id": session_id,
-            "user_message": body["message"],
-            "mode": state.get("mode"),
-            "insight_narrative": state.get("insight_narrative", ""),
-            "execution_result": state.get("execution_result"),
-            "visualization": state.get("visualization", {}),
-            "assumptions": state.get("assumptions", []),
-            "trust_trace": state.get("trust_trace", []),
-            "confidence_score": state.get("confidence_score"),
-            "confidence_reasoning": state.get("confidence_reasoning"),
-            "suggested_followups": state.get("suggested_followups", []),
-            "generated_code": state.get("generated_code", ""),
-            "code_explanation": state.get("code_explanation", ""),
-            "is_verified": state.get("is_verified", False),
-            "verification_note": state.get("verification_note", ""),
-            "resolved_question": state.get("resolved_question", ""),
-            "error": state.get("final_error")
-        }
+        state = await compiled_graph.ainvoke(initial_state)
+        return await to_thread(_finish, body, session_id, state)
 
     except Exception as e:
         traceback.print_exc()
@@ -144,3 +115,70 @@ async def chat(body: dict):
 async def get_history(session_id: str):
     from services.session_store import get_history
     return {"history": get_history(session_id)}
+
+def _frame(event, payload):
+    data = json.dumps(jsonable_encoder(payload), allow_nan=False, separators=(",", ":"))
+    return f"event: {event}\ndata: {data}\n\n"
+
+
+async def _events(body, session_id, initial_state):
+    # LangGraph scopes custom events to this invocation, including worker threads.
+    yield ": connected\n\n"
+    state = None
+    try:
+        async for kind, value in compiled_graph.astream(
+            initial_state, stream_mode=["custom", "values"]
+        ):
+            if kind == "values":
+                state = value
+            elif kind == "custom":
+                yield _frame("reset" if value.get("reset") else "rows", value)
+        if state is None:
+            raise RuntimeError("No final graph state")
+        yield _frame("result", await to_thread(_finish, body, session_id, state))
+    except Exception:
+        logging.getLogger(__name__).exception("Chat stream failed")
+        yield _frame("error", {"error": "Analysis failed. Please try again."})
+
+
+def _finish(body, session_id, state):
+    # Execute query if not already done by graph nodes
+    if state.get("generated_code") and not state.get("execution_result"):
+        state["execution_result"] = execute_query(
+            session_id,
+            state["generated_code"],
+            state.get("code_type", "sql"),
+            state.get("selected_sources") or state.get("source_ids", []),
+            state.get("cross_db_query", False)
+        )
+        if state["execution_result"].get("error"):
+            state["execution_error"] = state["execution_result"]["error"]
+
+    # Viz recommendation if not done
+    if not state.get("visualization") and state.get("execution_result"):
+        state["visualization"] = recommend_viz(
+            state["user_question"], state["execution_result"]
+        )
+
+    append_history(session_id, "user", body["message"])
+    append_history(session_id, "assistant", state.get("insight_narrative", ""))
+
+    return {
+        "session_id": session_id,
+        "user_message": body["message"],
+        "mode": state.get("mode"),
+        "insight_narrative": state.get("insight_narrative", ""),
+        "execution_result": state.get("execution_result"),
+        "visualization": state.get("visualization", {}),
+        "assumptions": state.get("assumptions", []),
+        "trust_trace": state.get("trust_trace", []),
+        "confidence_score": state.get("confidence_score"),
+        "confidence_reasoning": state.get("confidence_reasoning"),
+        "suggested_followups": state.get("suggested_followups", []),
+        "generated_code": state.get("generated_code", ""),
+        "code_explanation": state.get("code_explanation", ""),
+        "is_verified": state.get("is_verified", False),
+        "verification_note": state.get("verification_note", ""),
+        "resolved_question": state.get("resolved_question", ""),
+        "error": state.get("final_error")
+    }

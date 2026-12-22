@@ -1,15 +1,16 @@
+from services.db_connector import fetch_rows
 from services.source_store import get_source, list_sources
 import duckdb
 import pandas as pd
 
 
-def execute_query(session_id, code, code_type, source_ids, cross_db):  # noqa: code_type reserved for future pandas path
+def execute_query(session_id, code, code_type, source_ids, cross_db, emit=None):  # noqa: code_type reserved for future pandas path
     if not source_ids:
         return {"columns": [], "rows": [], "row_count": 0, "truncated": False,
                 "error": "No sources selected"}
 
     if cross_db and len(source_ids) > 1:
-        return _cross_db_execute(source_ids, code)
+        return _cross_db_execute(source_ids, code, emit)
 
     # Try primary source first, fall back to first available in session
     source = None
@@ -31,10 +32,10 @@ def execute_query(session_id, code, code_type, source_ids, cross_db):  # noqa: c
 
     from services.db_connector import DBConnector
     conn = DBConnector()
-    return conn.execute_on_source(source, code)
+    return conn.execute_on_source(source, code, emit)
 
 
-def _cross_db_execute(source_ids, sql):
+def _cross_db_execute(source_ids, sql, emit=None):
     tmp = duckdb.connect()
     try:
         for sid in source_ids:
@@ -54,8 +55,8 @@ def _cross_db_execute(source_ids, sql):
                             pass
         result = tmp.execute(sql)
         cols = [d[0] for d in result.description]
-        rows = result.fetchmany(500)
-        return {"columns": cols, "rows": [list(r) for r in rows],
+        rows = fetch_rows(result, cols, emit)
+        return {"columns": cols, "rows": rows,
                 "row_count": len(rows), "truncated": False, "error": None}
     except Exception as e:
         return {"columns": [], "rows": [], "row_count": 0, "truncated": False, "error": str(e)}
