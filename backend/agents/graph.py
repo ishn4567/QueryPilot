@@ -51,7 +51,10 @@ def _route_after_executor(state):
 
 def _route_after_critic(state):
     # Retry if results aren't verified (Deep or Compare mode)
-    if not state.get("is_verified") and state.get("retry_count", 0) < 2 and state["mode"] in ["deep", "compare"]:
+    if (not state.get("verification_unavailable")
+            and not state.get("is_verified")
+            and state.get("retry_count", 0) < 2
+            and state["mode"] in ["deep", "compare"]):
         return "self_correct"
     
     return "confidence" if state["mode"] in ["deep", "compare"] else "narrator"

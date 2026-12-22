@@ -1,8 +1,8 @@
 # QueryPilot
 
-### Ask anything. Trust everything.
+### Ask a question. Inspect the evidence.
 
-Type a question in plain English — or say it out loud — and get back a business answer, a chart, and a receipt for how the system got there. Every SQL query it wrote, every assumption it made, and a 0–100 score telling you how much to trust the result.
+Type a question in plain English — or say it out loud — and get back a business answer, a chart, and a receipt for how the system got there. Every SQL query it wrote, every assumption it made, and a 0–100 audit score in Deep and Compare modes.
 
 <!-- DEMO GIF GOES HERE
      Record a screen capture, save it as docs/images/demo.gif, then uncomment:
@@ -91,7 +91,7 @@ Spending a dedicated LLM call just on interpretation feels wasteful until you wa
 ### 2. Assumptions Auditor
 `backend/agents/assumptions_auditor.py` — *Deep and Compare only*
 
-Takes what the Semantic Agent flagged and audits it properly. Each assumption gets a category, a mitigation strategy if it's risky, and the whole set rolls up into a LOW / MEDIUM / HIGH risk rating that feeds directly into the confidence deductions.
+Takes what the Semantic Agent flagged and audits it properly. Each assumption gets a category, a mitigation strategy if it's risky, and individual risk labels feed the score.
 
 Business questions are full of buried ambiguity — "this year," "active users," "our best region." Surfacing that *before* querying is the difference between a wrong answer and a flagged one.
 
@@ -133,9 +133,11 @@ The second layer is the one that matters. A query returning the all-time total w
 | A self-correction retry happened | −10 |
 | Fewer than 5 rows returned | −5 |
 
-Score and full ledger both render in the Trust Trace. Below 70 triggers a visual warning.
+The backend calculates deductions locally and floors the score at zero. A failed execution or unverified answer gets zero. This is a review signal, not a probability of correctness. A correct one-row total still loses five points under the small-result rule.
 
-The deductions are visible on purpose. "87% confident" is meaningless on its own; "87%, minus 10 because it had to retry once and minus 5 because only three rows came back" is something you can actually reason about.
+A timeout or malformed verdict leaves the answer unverified without triggering a SQL rewrite. A valid negative verdict still allows correction in Deep and Compare. Null and empty-result checks are advisory because both can be legitimate.
+
+Run the offline checks from the repository root with `python -m unittest discover -s tests -p test_verification_policy.py`.
 
 <div align="center">
 <img src="docs/images/Screenshot%202026-04-12%20at%2015.14.14.png" alt="Confidence score and Trust Trace panel" width="85%"/>
@@ -226,8 +228,8 @@ Support: full in Chrome, Edge, Brave, and Safari on both desktop and mobile. Fir
 | Mode | Depth | LLM calls | Best for |
 |---|---|---|---|
 | **Quick** | 5 agents — no audit, no viz, no follow-ups | ~3 | Fast lookups and single-sentence answers |
-| **Deep** | All 10 | ~7–8 | Full rigour with score, charts, and follow-ups |
-| **Compare** | All 10, comparison-tuned prompts | ~7–8 | Period-over-period, group-vs-group |
+| **Deep** | All 10 | ~6–7 | Full rigour with score, charts, and follow-ups |
+| **Compare** | All 10, comparison-tuned prompts | ~6–7 | Period-over-period, group-vs-group |
 
 Toggle sits in the chat input bar. Default is Deep.
 
@@ -238,7 +240,7 @@ Toggle sits in the chat input bar. Default is Deep.
 | Layer | Choice | Why |
 |---|---|---|
 | Primary LLM | Groq — GPT-OSS 120B | SQL generation and narration, where accuracy matters |
-| Support LLM | Groq — GPT-OSS 20B | Scoring, audits, follow-ups — cheap and fast enough |
+| Support LLM | Groq — GPT-OSS 20B | Audits, follow-ups — cheap and fast enough |
 | Orchestration | LangGraph 1.1+ | DAG with conditional routing for the retry loop |
 | Backend | FastAPI | REST under `/api/*`, Swagger at `/docs` |
 | File queries | DuckDB | In-memory CSV/Excel, fast enough to feel instant |

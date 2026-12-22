@@ -8,7 +8,7 @@ an honest error narrative.
 """
 from services.groq_client import call_groq, MODEL_ACCURACY
 from services.data_engine import get_result_summary
-from datetime import datetime
+from datetime import datetime, timezone
 
 LENGTH_BY_MODE = {
     "quick": "1 sentence only.",
@@ -36,7 +36,7 @@ def run(state: dict) -> dict:
             "action": "Error Report",
             "output": narrative,
             "color": "agent-narrator",
-            "timestamp": datetime.utcnow().isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         })
         return state
 
@@ -85,6 +85,8 @@ Verification note: {state.get('verification_note', '')}"""
     except Exception:
         narrative = result_summary
 
+    if state.get("is_verified") is False:
+        narrative = "Unverified result. " + narrative
     state["insight_narrative"] = narrative
 
     if not isinstance(state.get("trust_trace"), list):
@@ -94,6 +96,6 @@ Verification note: {state.get('verification_note', '')}"""
         "action": "Business Insight",
         "output": narrative,
         "color": "agent-narrator",
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     })
     return state

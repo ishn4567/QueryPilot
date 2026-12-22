@@ -8,23 +8,23 @@ mode, the pipeline routes back to the Coder Agent for self-correction.
 """
 from services.groq_client import call_groq, MODEL_RELIABILITY
 from services.data_engine import get_result_summary
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 def run(state: dict) -> dict:
     exec_result = state.get("execution_result", {}) or {}
-    result_summary = get_result_summary(exec_result)
+    state["verification_unavailable"] = False
 
     row_count = exec_result.get("row_count", 0)
     columns = exec_result.get("columns", [])
     rows = exec_result.get("rows", [])
-    has_error = bool(exec_result.get("error"))
+    has_error = bool(state.get("execution_error") or exec_result.get("error")) or not exec_result
 
     # Quick structural checks (no LLM needed)
     structural_checks = []
 
     if has_error:
-        structural_checks.append({"label": "Query executed successfully", "pass": False, "note": exec_result.get("error", "")})
+        structural_checks.append({"label": "Query executed successfully", "pass": False, "note": exec_result.get("error") or "No successful execution"})
     else:
         structural_checks.append({"label": "Query executed successfully", "pass": True, "note": ""})
 
@@ -62,26 +62,43 @@ Return ONLY valid JSON:
   "is_verified": true
 }"""
 
-    user = f"""Question: {state['user_question']}
+    semantic_checks = []
+    state["is_verified"] = False
+    if has_error:
+        state["verification_note"] = "Query failed or no result was provided."
+    else:
+        user = f"""Question: {state['user_question']}
 SQL used: {state.get('generated_code', '')}
-Result: {result_summary}"""
+Result: {get_result_summary(exec_result)}"""
+        fields = {
+            "answers_question": "Answers the question",
+            "value_plausible": "Values in plausible range",
+            "result_shape_correct": "Result shape correct",
+            "is_verified": "Overall semantic verdict",
+        }
+        try:
+            verdict = call_groq(system, user, temperature=0.1, max_tokens=300, model=MODEL_RELIABILITY)
+        except Exception:
+            verdict = None
 
-    try:
-        llm_result = call_groq(system, user, temperature=0.1, max_tokens=300, model=MODEL_RELIABILITY)
-        state["is_verified"] = llm_result.get("is_verified", True)
-        state["verification_note"] = llm_result.get("semantic_note", "Verification complete.")
+        if not isinstance(verdict, dict) or any(type(verdict.get(k)) is not bool for k in fields):
+            # A provider failure supplies no evidence for rewriting the SQL.
+            state["verification_unavailable"] = True
+            state["verification_note"] = "Semantic verification unavailable or incomplete."
+            semantic_checks.append({"label": "Valid critic response", "pass": False,
+                                    "note": state["verification_note"]})
+        else:
+            semantic_checks = [
+                {"label": label, "pass": verdict[key], "note": ""}
+                for key, label in fields.items()
+            ]
+            failed = [label for key, label in fields.items() if not verdict[key]]
+            state["is_verified"] = not failed
+            note = verdict.get("semantic_note")
+            summary = "Failed checks: " + ", ".join(failed) if failed else "Semantic checks passed."
+            state["verification_note"] = f"{summary} {note}".strip() if isinstance(note, str) else summary
 
-        semantic_checks = [
-            {"label": "Answers the question", "pass": llm_result.get("answers_question", True), "note": ""},
-            {"label": "Values in plausible range", "pass": llm_result.get("value_plausible", True), "note": ""},
-            {"label": "Result shape correct", "pass": llm_result.get("result_shape_correct", True), "note": llm_result.get("semantic_note", "")},
-        ]
-    except Exception:
-        state["is_verified"] = not has_error
-        state["verification_note"] = "Structural checks passed." if not has_error else "Query failed."
-        semantic_checks = []
-
-    all_checks = structural_checks + (semantic_checks if not has_error else [])
+    all_checks = structural_checks + semantic_checks
 
     if not isinstance(state.get("trust_trace"), list):
         state["trust_trace"] = []
@@ -96,6 +113,6 @@ Result: {result_summary}"""
             "columns": columns,
         },
         "color": "agent-critic",
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     })
     return state

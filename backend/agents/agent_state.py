@@ -40,6 +40,7 @@ class AgentState(TypedDict):
     execution_error: Optional[str]
 
     is_verified: bool
+    verification_unavailable: bool
     verification_note: str
 
     confidence_score: Optional[int]     # Precise only
