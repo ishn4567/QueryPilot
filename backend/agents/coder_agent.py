@@ -189,7 +189,10 @@ Return ONLY valid JSON. No preamble. No conversational text.
         model=MODEL_ACCURACY
     )
 
-    state["generated_code"] = result.get("code", "SELECT 1")
+    code = result.get("code") if isinstance(result, dict) else None
+    if not isinstance(code, str) or not code.strip():
+        raise ValueError("The model did not return a SQL query. Try rephrasing the question.")
+    state["generated_code"] = code
     state["code_type"] = result.get("code_type", "sql")
     state["code_explanation"] = result.get("explanation", "")
 

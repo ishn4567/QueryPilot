@@ -12,7 +12,7 @@ def test_get_result_summary_with_data():
     result = {"columns": ["name", "value"], "rows": [["Alice", 100]], "row_count": 1, "error": None}
     summary = get_result_summary(result)
     assert "name" in summary
-    assert "1 rows" in summary
+    assert "1 row returned" in summary
 
 def test_get_result_summary_error():
     from backend.services.data_engine import get_result_summary

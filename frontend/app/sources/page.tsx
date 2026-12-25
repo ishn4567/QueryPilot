@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { getSources, deleteSource, cloneSources } from '@/lib/api';
@@ -107,7 +108,8 @@ export default function SourcesPage() {
             QueryPilot
           </span>
         </div>
-        <div style={{ display: 'flex', gap: '1.5rem', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 'clamp(8px, 2vw, 24px)', alignItems: 'center' }}>
+          <Link href="/review" style={{ fontSize: '0.8125rem', color: 'var(--accent)', fontWeight: 600 }}>Revenue review</Link>
           <span className="mobile-hide" style={{ color: 'var(--accent)', fontSize: '0.875rem', fontWeight: 600 }}>Sources</span>
           <button
             onClick={() => router.push('/chat')}

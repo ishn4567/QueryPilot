@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useState, useEffect, useRef, Suspense, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
@@ -180,7 +181,7 @@ function ChatPageInner() {
             QueryPilot
           </span>
         </div>
-        <div style={{ display: 'flex', gap: '1.25rem', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 'clamp(6px, 2vw, 20px)', alignItems: 'center' }}>
           <button
             onClick={() => createNewChat()}
             style={{
@@ -206,6 +207,7 @@ function ChatPageInner() {
               </span>
             )}
           </button>
+          <Link href="/review" style={{ fontSize: '0.8125rem', color: 'var(--accent)', fontWeight: 600 }}>Revenue review</Link>
           <span className="mobile-hide" style={{ color: 'var(--accent)', fontSize: '0.8125rem', fontWeight: 600 }}>Chat</span>
           <button
             className="mobile-hide"
@@ -853,18 +855,14 @@ function MessageBubble({ msg, expandedTrace, setExpandedTrace, onFollowup, isAct
               {r.mode === 'quick' ? 'Quick' : r.mode === 'compare' ? 'Compare' : 'Deep'}
             </span>
           </div>
-          {r.confidence_score != null && (
+          {r.is_verified && r.confidence_score != null && (
             <span style={{
-              color: r.confidence_score >= 80
-                ? 'var(--success)'
-                : r.confidence_score >= 60
-                  ? 'var(--warning)'
-                  : 'var(--error)',
+              color: 'var(--text-secondary)',
               fontSize: '0.8125rem',
               fontFamily: 'var(--font-mono)',
               fontWeight: 600,
             }}>
-              {r.confidence_score}% confidence
+              Heuristic: {r.confidence_score}/100
             </span>
           )}
         </div>
@@ -909,10 +907,14 @@ function MessageBubble({ msg, expandedTrace, setExpandedTrace, onFollowup, isAct
             </p>
           </div>
 
-          {/* Verification badge — only show a subtle tick, full note is in Thoughts panel */}
+          {!r.is_verified && r.execution_result && (
+            <p style={{ fontSize: '0.8125rem', color: '#92400e', marginBottom: '0.75rem' }}>
+              Needs review. {r.verification_note}
+            </p>
+          )}
           {r.is_verified && (
             <div style={{ fontSize: '0.75rem', color: 'var(--success)', marginBottom: '0.75rem', opacity: 0.7 }}>
-              ✓ Verified
+              AI review passed · not independently verified
             </div>
           )}
 

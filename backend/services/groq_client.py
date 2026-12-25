@@ -12,6 +12,7 @@ Falls back to a single GROQ_API_KEY if the pool variable is not set.
 from groq import Groq, RateLimitError
 import os
 import json
+from functools import lru_cache
 import time
 import logging
 import threading
@@ -87,8 +88,10 @@ class GroqKeyPool:
         return len(self._keys)
 
 
-# Module-level singleton
-_pool = GroqKeyPool()
+@lru_cache(maxsize=1)
+def _key_pool() -> GroqKeyPool:
+    # Offline reports do not use Groq. Require a key only at the first model call.
+    return GroqKeyPool()
 
 
 def _extract_json(text: str) -> str:
@@ -152,6 +155,7 @@ def call_groq(
         ValueError: If all API keys are rate-limited or the response is invalid.
     """
     selected_model = model or MODEL
+    _pool = _key_pool()
     max_attempts = _pool.total_keys * 2
     original_user_prompt = user_prompt
 

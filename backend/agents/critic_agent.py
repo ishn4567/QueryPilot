@@ -66,23 +66,39 @@ Return ONLY valid JSON:
 SQL used: {state.get('generated_code', '')}
 Result: {result_summary}"""
 
-    try:
-        llm_result = call_groq(system, user, temperature=0.1, max_tokens=300, model=MODEL_RELIABILITY)
-        state["is_verified"] = llm_result.get("is_verified", True)
-        state["verification_note"] = llm_result.get("semantic_note", "Verification complete.")
+    semantic_checks = []
+    state["is_verified"] = False
+    if has_error:
+        state["verification_note"] = "Query failed. No semantic review."
+    elif exec_result.get("truncated"):
+        state["verification_note"] = "Results were truncated. Check the full dataset before using this answer."
+    elif not row_count or not all(check["pass"] for check in structural_checks):
+        state["verification_note"] = "Empty or incomplete result. Review the data before using it."
+    else:
+        try:
+            review = call_groq(system, user, temperature=0.1, max_tokens=300, model=MODEL_RELIABILITY)
+            fields = {
+                "answers_question": "Answers the question",
+                "value_plausible": "Values in plausible range",
+                "result_shape_correct": "Result shape correct",
+            }
+            if not isinstance(review, dict) or not all(
+                isinstance(review.get(k), bool) for k in (*fields, "is_verified")
+            ):
+                raise ValueError("Incomplete review")
+            semantic_checks = [
+                {"label": label, "pass": review[key], "note": ""}
+                for key, label in fields.items()
+            ]
+            state["is_verified"] = review["is_verified"] and all(c["pass"] for c in semantic_checks)
+            note = review.get("semantic_note")
+            state["verification_note"] = "AI review passed." if state["is_verified"] else "AI review flagged this result."
+            if isinstance(note, str) and note.strip():
+                state["verification_note"] += " " + note.strip()
+        except Exception:
+            state["verification_note"] = "AI review unavailable. SQL execution alone does not verify the answer."
 
-        semantic_checks = [
-            {"label": "Answers the question", "pass": llm_result.get("answers_question", True), "note": ""},
-            {"label": "Values in plausible range", "pass": llm_result.get("value_plausible", True), "note": ""},
-            {"label": "Result shape correct", "pass": llm_result.get("result_shape_correct", True), "note": llm_result.get("semantic_note", "")},
-        ]
-    except Exception:
-        state["is_verified"] = not has_error
-        state["verification_note"] = "Structural checks passed." if not has_error else "Query failed."
-        semantic_checks = []
-
-    all_checks = structural_checks + (semantic_checks if not has_error else [])
-
+    all_checks = structural_checks + semantic_checks
     if not isinstance(state.get("trust_trace"), list):
         state["trust_trace"] = []
     state["trust_trace"].append({
