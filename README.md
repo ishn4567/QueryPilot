@@ -1,8 +1,20 @@
 # QueryPilot
 
-### Ask anything. Trust everything.
+### Explore data in chat. Check quarterly revenue against the source.
 
-Type a question in plain English — or say it out loud — and get back a business answer, a chart, and a receipt for how the system got there. Every SQL query it wrote, every assumption it made, and a 0–100 score telling you how much to trust the result.
+**[Revenue review](docs/revenue-review.md)** is a separate, model-free check for monthly
+revenue CSVs. Open [`/review`](http://localhost:3000/review) after [local setup](#quick-start).
+No login or API key is needed. Compare two quarters, trace the change by product and region,
+and check a reported number. Missing or duplicate monthly entries stop the report. Download
+the rule and reuse it on later exports to catch groups that disappear entirely.
+
+The bundled sample shows a **+0.10%** change from Q3 to Q4 2024. Removing one monthly record
+and duplicating another leaves the row count unchanged but changes the total. The review
+flags both issues. [See the experiment, assumptions, tool choices and alternatives](docs/revenue-review.md).
+
+Chat is for exploration. It produces SQL, a narrative and a trace of model decisions.
+An AI review is a second opinion, not proof of correctness. The quarterly check does not
+automatically verify arbitrary chat queries. Use non-sensitive data locally.
 
 <!-- DEMO GIF GOES HERE
      Record a screen capture, save it as docs/images/demo.gif, then uncomment:
@@ -19,7 +31,7 @@ Text-to-SQL demos are easy. You wire an LLM to a schema, ask "what were sales la
 
 That failure mode is the whole reason this exists. A query that runs is not the same as a query that's correct, and a system that can't tell the difference is worse than no system at all, because it's wrong with authority.
 
-QueryPilot assumes it will be wrong sometimes and builds around that. Ten agents, each one checking the last, with two independent paths for catching mistakes and rewriting the query before you ever see it.
+QueryPilot assumes it will be wrong sometimes and builds around that. Chat can retry after SQL errors or an adverse model review. Revenue review instead checks a fixed definition against the full input and refuses incomplete comparisons.
 
 ---
 
@@ -46,14 +58,14 @@ Tap the mic and speak instead — it transcribes live and reads the answer back.
 | 1 | **Natural language → SQL** | Plain English in, structured data out. GPT-OSS 120B via Groq. |
 | 2 | **Self-correcting queries** | Broken SQL gets diagnosed and rewritten automatically, up to 2 retries, with no user intervention. |
 | 3 | **Trust Trace** | A collapsible timeline of all 10 agents' decisions, rendered in the UI. |
-| 4 | **Confidence scoring** | 0–100 with itemised deductions for risky assumptions, retries, and thin result sets. |
-| 5 | **Three analysis modes** | Quick for speed, Deep for rigour, Compare for deltas. |
-| 6 | **Semantic layer** | A metric dictionary so "revenue" and "churn" always resolve to the same SQL expression. |
+| 4 | **Heuristic score** | 0–100 with fixed deductions on reviewed Deep/Compare answers. Not a probability. |
+| 5 | **Three analysis modes** | Quick for speed, Deep for additional checks, Compare for deltas. |
+| 6 | **Semantic layer** | Prompt guidance for chat; Revenue review uses a fixed definition instead. |
 | 7 | **Multi-source** | Several databases or CSVs in one conversation. |
 | 8 | **Auto visualisation** | Chart type picked from the result shape — bar, line, pie, scatter. |
 | 9 | **Follow-up suggestions** | Three contextual next questions after every answer. |
 | 10 | **API key rotation** | A pool of Groq keys with automatic failover when one hits its rate limit. |
-| 11 | **Credential masking** | Connection strings are masked before storage or display. Nothing leaks into responses or logs. |
+| 11 | **Credential masking** | Masked connection labels are available for display. Treat the backend as a local demo, not a secure vault. |
 | 12 | **CSV export** | Download any result straight from the chat. |
 | 13 | **Browser-native voice** | Web Speech API for STT, `speechSynthesis` for TTS. No external service, no key, no audio leaving the device. |
 | 14 | **Mobile-first UI** | Dedicated mobile layout with bottom nav — chat, sources, and trust trace all work on a phone. |
@@ -67,7 +79,7 @@ Tap the mic and speak instead — it transcribes live and reads the answer back.
 <br/><i>Multi-agent pipeline with the self-correction loop</i>
 </div>
 
-A LangGraph DAG orchestrates ten stages. Each one is single-responsibility and verifies the previous stage's output, which gives you a chain of accountability rather than one big prompt doing everything and hoping.
+The chat graph uses LangGraph for conditional routing and bounded retries. Revenue review bypasses that graph: the FastAPI route validates the rule, checks the CSV and returns a report or coverage issues.
 
 Pipeline depth adapts to the selected mode:
 
@@ -123,7 +135,7 @@ Two layers, deliberately.
 
 The second layer is the one that matters. A query returning the all-time total when you asked about last month executes perfectly and is completely wrong. Structural checks will never catch that. When semantic verification fails in Deep or Compare mode, the pipeline routes back to the Self-Corrector with the verification note attached — so the retry has context about *why* it was wrong, not just that it failed.
 
-### 7. Confidence Scorer
+### 7. Confidence Scorer (heuristic only)
 `backend/agents/confidence_scorer.py` — *Deep and Compare only*
 
 | Trigger | Points |
@@ -133,9 +145,9 @@ The second layer is the one that matters. A query returning the all-time total w
 | A self-correction retry happened | −10 |
 | Fewer than 5 rows returned | −5 |
 
-Score and full ledger both render in the Trust Trace. Below 70 triggers a visual warning.
+A failed, unavailable or malformed AI review cannot mark a result as reviewed. Empty, null-containing, failed or explicitly truncated results do not pass. When the review passes, the score and deductions appear in the trace; no scoring model is called.
 
-The deductions are visible on purpose. "87% confident" is meaningless on its own; "87%, minus 10 because it had to retry once and minus 5 because only three rows came back" is something you can actually reason about.
+The deductions are visible on purpose. For example, one retry and three result rows give 85/100 if there are no flagged assumptions. A high score cannot detect every wrong filter, join or business definition.
 
 <div align="center">
 <img src="docs/images/Screenshot%202026-04-12%20at%2015.14.14.png" alt="Confidence score and Trust Trace panel" width="85%"/>
@@ -226,8 +238,8 @@ Support: full in Chrome, Edge, Brave, and Safari on both desktop and mobile. Fir
 | Mode | Depth | LLM calls | Best for |
 |---|---|---|---|
 | **Quick** | 5 agents — no audit, no viz, no follow-ups | ~3 | Fast lookups and single-sentence answers |
-| **Deep** | All 10 | ~7–8 | Full rigour with score, charts, and follow-ups |
-| **Compare** | All 10, comparison-tuned prompts | ~7–8 | Period-over-period, group-vs-group |
+| **Deep** | All 10 | varies | Model review, heuristic score, charts, and follow-ups |
+| **Compare** | All 10, comparison-tuned prompts | varies | Period-over-period, group-vs-group |
 
 Toggle sits in the chat input bar. Default is Deep.
 
@@ -238,27 +250,28 @@ Toggle sits in the chat input bar. Default is Deep.
 | Layer | Choice | Why |
 |---|---|---|
 | Primary LLM | Groq — GPT-OSS 120B | SQL generation and narration, where accuracy matters |
-| Support LLM | Groq — GPT-OSS 20B | Scoring, audits, follow-ups — cheap and fast enough |
+| Support LLM | Groq — GPT-OSS 20B | Interpretation, audits, model review and follow-ups |
 | Orchestration | LangGraph 1.1+ | DAG with conditional routing for the retry loop |
 | Backend | FastAPI | REST under `/api/*`, Swagger at `/docs` |
+| Revenue review | Python CSV, integer cents, Pydantic | Check every expected group, retain source lines and compare exact amounts without model calls |
 | File queries | DuckDB | In-memory CSV/Excel, fast enough to feel instant |
 | DB queries | SQLAlchemy 2.0 | PostgreSQL, MySQL, SQLite, Turso |
-| Frontend | Next.js 14 (App Router) | |
+| Frontend | Next.js 14 (App Router) | Reuse the existing UI and API proxy |
 | Charts | Recharts | |
 | Voice | Web Speech API + `speechSynthesis` | Browser-native, no keys |
-| Deploy | Vercel + Hugging Face Spaces | Both free tier |
+| Checks | pytest, Node tests, GitHub Actions | Test offline; no automatic deployment |
 | License | Apache 2.0 | |
 
 ---
 
 ## Quick start
 
-You'll need Python 3.11+, Node 18+, and a [Groq API key](https://console.groq.com). The free tier is plenty.
+Use Python 3.11+ and Node 24 for the app and test suite. Only chat needs a [Groq API key](https://console.groq.com). For the revenue demo, skip the key entirely.
 
 ```bash
 git clone https://github.com/ishn4567/QueryPilot.git
 cd QueryPilot
-cp .env.example .env      # add your GROQ_API_KEYS
+# For chat only: set GROQ_API_KEYS in backend/.env (do not commit it).
 ```
 
 Backend:
@@ -267,18 +280,32 @@ Backend:
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-cd backend && uvicorn main:app --reload
+cd backend && uvicorn main:app --reload --host 127.0.0.1
 ```
 
 Frontend, second terminal:
 
 ```bash
 cd frontend
-npm install
-npm run dev
+npm ci
+NEXT_PUBLIC_API_URL=http://127.0.0.1:8000 npm run dev -- --hostname 127.0.0.1
 ```
 
-http://localhost:3000 for the app, http://localhost:8000/docs for the API.
+Open http://127.0.0.1:3000/review for the sample or http://127.0.0.1:3000 for chat.
+API docs: http://127.0.0.1:8000/docs.
+
+### Offline tests
+
+From the repository root with the Python environment activated:
+
+```bash
+python -m pytest -q
+node --test tests/chat_stream.mjs
+(cd frontend && npm run build)
+```
+
+Tested locally with Python 3.12 and Node 24. The [checks workflow](.github/workflows/checks.yml)
+runs the same checks on pull requests. It does not deploy.
 
 ### Docker
 
@@ -326,17 +353,19 @@ sample_data/    banking CSVs to try it with
 Being straight about what this doesn't do yet:
 
 - **No cross-database joins.** Multiple sources work in one conversation, but a single SQL statement can't span two databases. Federating through DuckDB with pandas intermediaries is the obvious fix and isn't built.
-- **State lives in memory.** `source_store` and `session_store` are dicts. Restart the backend and connected sources are gone. Redis plus a real database is the production answer.
+- **State lives in memory.** `source_store` and `session_store` are dicts. Restarting the backend drops connected sources. Revenue review instead uses a downloadable rule.
 - **Auth is demo-grade.** Stateless UUID tokens, not JWT. Fine locally, not fine exposed.
 - **CORS is open** in development. Lock it to your frontend origin before deploying.
-- **500-row cap** on results.
+- **500-row cap** on chat results. Revenue review reads the full bounded CSV, not chat output.
 - **Model IDs are config, not code.** Groq retired the Llama models this project launched on mid-2026; the app broke until the IDs were changed. They now read from `GROQ_MODEL_FAST` / `GROQ_MODEL_SMART` so the next retirement is an env change. Worth designing for from the start if you depend on a hosted model.
 
-Connection strings and passwords are masked by `utils/masker.py` before anything gets written to a log.
+Connection configuration can be held in memory. Do not use real credentials with this demo.
 
 ---
 
 ## Deployment
+
+**Local demo only.** The existing login is not production authentication. Do not expose the backend or use confidential data. The development setup is the tested path for Revenue review; Docker and cloud deployment were not tested.
 
 There's no hosted demo. Free-tier hosting for a container this size got materially worse through 2026 — Hugging Face moved Docker Spaces behind a paywall, Koyeb closed its free tier to new signups after the Mistral acquisition, and the remaining options cold-start for close to a minute, which is a worse first impression than no demo at all.
 

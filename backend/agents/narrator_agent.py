@@ -67,7 +67,7 @@ Rules:
 - Use specific numbers from the data. Format large numbers with commas (e.g. 2,579,000).
 - Never mention SQL, queries, tables, LIMIT, rows, or any technical terms.
 - Never say "the data shows" or "according to the results" — just state the fact.
-- Never hedge about data completeness unless there are literally 0 rows returned.
+- Do not claim completeness. If verification failed or the result was truncated, state that limitation.
 - If result is 0 rows, say clearly what was searched and that nothing matched.
 - Sound like a confident Bloomberg analyst, not a cautious data engineer.
 Return ONLY the narrative. No JSON, no bullet points, no headers."""

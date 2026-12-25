@@ -4,7 +4,7 @@ load_dotenv()
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
-from routers import auth, sources, chat, export, voice
+from routers import auth, sources, chat, export, voice, revenue_review
 import os, logging
 
 logger = logging.getLogger(__name__)
@@ -19,7 +19,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="QueryPilot API",
-    description="Ask anything. Trust everything.",
+    description="Explore your data and check quarterly revenue against explicit rules.",
     version="1.0.0",
     lifespan=lifespan
 )
@@ -37,6 +37,7 @@ app.include_router(sources.router)
 app.include_router(chat.router)
 app.include_router(export.router)
 app.include_router(voice.router)
+app.include_router(revenue_review.router)
 
 @app.get("/health")
 async def health():

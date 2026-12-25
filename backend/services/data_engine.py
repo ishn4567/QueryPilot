@@ -76,7 +76,8 @@ def get_result_summary(result: dict) -> str:
         return "Query returned 0 rows."
 
     # Build a richer summary with actual values for the narrator
-    summary_lines = [f"{count} row(s) returned. Columns: {', '.join(cols)}."]
+    unit = "row" if count == 1 else "rows"
+    summary_lines = [f"{count} {unit} returned. Columns: {', '.join(cols)}."]
     for i, row in enumerate(rows[:5]):
         row_str = ", ".join(f"{col}={val}" for col, val in zip(cols, row))
         summary_lines.append(f"  Row {i+1}: {row_str}")

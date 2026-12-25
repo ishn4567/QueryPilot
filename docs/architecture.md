@@ -8,10 +8,17 @@ All HTTP routes are served under the `/api` prefix. Interactive Swagger docs are
 
 ---
 
-## System Architecture
+## Revenue review (independent of chat)
+
+`/review` → `POST /api/revenue-review` → validate the rule and original CSV →
+check each expected month/region/product key → block on issues or reconcile both
+breakdowns → return evidence and a reusable rule. No model, session store or SQL
+generation is involved. See [the problem, decisions and test cases](revenue-review.md).
+
+## Chat architecture
 
 <div align="center">
-<img src="images/QueryPilot%20(1).png" alt="QueryPilot System Architecture" width="90%"/>
+<img src="images/imag1.png" alt="QueryPilot System Architecture" width="90%"/>
 <br/><i>System Architecture - Multi-agent pipeline with self-correction loop</i>
 </div>
 
@@ -41,7 +48,7 @@ Switch modes using the toggle in the chat input bar. Default is **Deep**.
 | 4 | Executor | - | SQL execution via SQLAlchemy (DBs) or DuckDB (files); 500-row cap |
 | 5 | Self-Corrector | Green | Re-entry into Coder; rewrites SQL on execution error or semantic verification failure (up to 2 retries) |
 | 6 | Critic Agent | Amber | Two-layer verification - structural checks + LLM-powered semantic verification |
-| 7 | Confidence Scorer | Amber | 0–100 score with itemised deduction ledger (Deep + Compare only) |
+| 7 | Confidence Scorer | Amber | Deterministic deductions, only after AI review passes (Deep + Compare); not a probability |
 | 8 | Narrator Agent | Pink | Plain-English business insight, jargon-free |
 | 9 | Viz Recommender | - | Chart-type selection based on result shape (Deep + Compare only) |
 | 10 | Followup Agent | - | 3 contextual follow-up question suggestions (Deep + Compare only) |
@@ -85,7 +92,7 @@ Frontend pieces:
 - **No Monaco editor.** A styled `<textarea>` keeps the bundle small and the UX non-developer-focused.
 - **Schema panel on RIGHT.** Deliberate differentiation from MindsDB's left-sidebar convention.
 - **Amber accent.** Warm, editorial, Bloomberg-inspired aesthetic - deliberately opposite to MindsDB's teal/blue.
-- **Self-correction loop.** The Coder agent retries up to 2 times: syntax / execution errors feed back through `execution_error`, and semantic mistakes caught by the Critic feed back through `verification_note`. Each retry deducts points from the confidence score.
+- **Self-correction loop.** The Coder agent retries up to 2 times: syntax / execution errors feed back through `execution_error`, and semantic mistakes caught by the Critic feed back through `verification_note`. One or more retries trigger one 10-point deduction. No score is shown if review fails.
 - **Browser-native voice.** Zero external STT/TTS services means no extra API keys, no audio leaving the user's device, and no additional free-tier budget to manage.
 - **Groq API key pool.** `GroqKeyPool` rotates across a comma-separated list of keys on rate-limit hits, keeping the free tier usable under load.
 

@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/hooks/useAuth';
@@ -56,7 +57,7 @@ export default function AuthPage() {
             </span>
           </div>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', fontStyle: 'italic' }}>
-            "Ask anything. Trust everything."
+            Explore data. Check the numbers.
           </p>
         </div>
 
@@ -128,6 +129,9 @@ export default function AuthPage() {
             </button>
           </form>
 
+          <Link href="/review" style={{ display: 'block', textAlign: 'center', marginTop: '1rem', fontSize: '0.875rem', color: 'var(--accent)', textDecoration: 'underline' }}>
+            Try Revenue review without signing in
+          </Link>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.75rem', textAlign: 'center', marginTop: '1rem' }}>
             Demo: use any username & password
           </p>

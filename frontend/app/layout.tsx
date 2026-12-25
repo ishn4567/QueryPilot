@@ -5,8 +5,8 @@ import { OnboardingProvider } from '@/hooks/useOnboarding'
 import { OnboardingGuide } from '@/components/OnboardingGuide'
 
 export const metadata: Metadata = {
-  title: 'QueryPilot : Ask anything. Trust everything.',
-  description: 'AI-powered analytics: connect your data, ask in plain English, get trustworthy insights.',
+  title: 'QueryPilot · Explore data and check the numbers',
+  description: 'AI-powered analytics: connect your data, ask in plain English, review revenue against source records.',
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
